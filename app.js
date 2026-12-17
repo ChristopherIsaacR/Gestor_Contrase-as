@@ -166,9 +166,13 @@ function escapeHTML(value = "") {
 }
 
 function serviceIcon(item) {
+  const fallback = escapeHTML((item.title || "?").slice(0, 1).toUpperCase());
+  const text = `${item.title || ""} ${item.url || ""}`.toLowerCase();
+  const known = ["google", "github", "microsoft", "facebook", "instagram", "netflix", "amazon", "apple", "linkedin", "twitter", "x.com", "discord", "spotify", "youtube"];
+  const service = known.find(name => text.includes(name));
+  if (service) return `<img src="/icons/services/${service.replace("x.com", "x")}.svg" alt="" onerror="this.replaceWith(document.createTextNode('${fallback}'))">`;
   let host = "";
   try { host = new URL(item.url).hostname.replace(/^www\./, ""); } catch {}
-  const fallback = escapeHTML((item.title || "?").slice(0, 1).toUpperCase());
   if (host) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${fallback}'))">`;
   return escapeHTML((item.title || "?").slice(0,1).toUpperCase());
 }
