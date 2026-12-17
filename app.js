@@ -21,6 +21,22 @@ let isFirstSetup = false;
 let idleTimer = null;
 let toastTimer = null;
 const AUTO_LOCK_MS = 5 * 60 * 1000;
+const COMMON_PASSWORDS = new Set(["password123456", "123456789012", "qwerty123456", "admin123456", "contraseña123"]);
+
+function updateMasterStrength() {
+  const box = $("master-strength"), value = MASTER.value;
+  box.classList.toggle("hidden", !isFirstSetup || !value);
+  let score = 0;
+  if (value.length >= 12) score++;
+  if (value.length >= 16) score++;
+  if (/[a-z]/.test(value) && /[A-Z]/.test(value)) score++;
+  if (/\d/.test(value) || /[^a-zA-Z0-9]/.test(value)) score++;
+  if (COMMON_PASSWORDS.has(value.toLowerCase())) score = 0;
+  const labels = ["Muy débil", "Débil", "Aceptable", "Buena", "Excelente"];
+  box.dataset.score = score;
+  box.querySelector("small").textContent = COMMON_PASSWORDS.has(value.toLowerCase()) ? "Evita contraseñas comunes." : `${labels[score]} · ${value.length} caracteres`;
+}
+MASTER.addEventListener("input", updateMasterStrength);
 
 function showToast(message) {
   const toast = $("toast");
@@ -72,6 +88,7 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     let salt = await getItem("salt");
     if (!salt) {
       if (password.length < 12) throw new Error("Usa al menos 12 caracteres para tu contraseña maestra.");
+      if (COMMON_PASSWORDS.has(password.toLowerCase()) || password.length < 14 || !/[a-zA-Z]/.test(password) || !/[0-9\W]/.test(password)) throw new Error("Elige una contraseña maestra de al menos 14 caracteres, con letras y números o símbolos, y que no sea común.");
       if (password !== CONFIRM.value) throw new Error("Las contraseñas no coinciden.");
       salt = toBase64(randomBytes(16));
       const key = await deriveKey(password, fromBase64(salt));
@@ -148,6 +165,14 @@ function escapeHTML(value = "") {
   })[char]);
 }
 
+function serviceIcon(item) {
+  const text = `${item.title || ""} ${item.url || ""}`.toLowerCase();
+  const known = ["google", "github", "microsoft", "facebook", "instagram", "netflix", "amazon", "apple", "linkedin", "twitter", "x.com", "discord", "spotify", "youtube"];
+  const service = known.find(name => text.includes(name));
+  if (service) return `<img src="/icons/services/${service.replace("x.com", "x")}.svg" alt="" onerror="this.replaceWith(document.createTextNode('${escapeHTML((item.title || "?").slice(0,1).toUpperCase())}'))">`;
+  return escapeHTML((item.title || "?").slice(0,1).toUpperCase());
+}
+
 function renderEntries() {
   const query = $("search-input").value.trim().toLowerCase();
   const filtered = entries.filter(item =>
@@ -156,9 +181,16 @@ function renderEntries() {
   $("total-count").textContent = entries.length;
   $("category-count").textContent = new Set(entries.map(item => item.category || "Otros")).size;
   $("result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "elemento" : "elementos"}`;
-  $("entries-list").innerHTML = filtered.map(item => `
+  const groups = filtered.reduce((result, item) => {
+    const category = item.category || "Otros";
+    (result[category] ||= []).push(item);
+    return result;
+  }, {});
+  $("entries-list").innerHTML = Object.entries(groups).sort(([a], [b]) => a.localeCompare(b, "es")).map(([category, items]) => `
+    <section class="category-group"><div class="category-heading"><h3>${escapeHTML(category)}</h3><span>${items.length}</span></div>
+    <div class="category-items">${items.map(item => `
     <article class="entry-card">
-      <div class="entry-avatar">${escapeHTML((item.title || "?").slice(0,1).toUpperCase())}</div>
+      <div class="entry-avatar">${serviceIcon(item)}</div>
       <div class="entry-main">
         <h3>${escapeHTML(item.title)}</h3>
         <div class="entry-sub">${escapeHTML(item.username || "Sin usuario")}</div>
@@ -169,7 +201,7 @@ function renderEntries() {
         <button class="mini-button" data-action="edit" data-id="${escapeHTML(item.id)}" type="button">Editar</button>
         <button class="mini-button" data-action="delete" data-id="${escapeHTML(item.id)}" type="button" aria-label="Eliminar ${escapeHTML(item.title)}">×</button>
       </div>
-    </article>`).join("");
+    </article>`).join("")}</div></section>`).join("");
   $("empty-state").classList.toggle("hidden", entries.length > 0);
   $("entries-list").classList.toggle("hidden", filtered.length === 0);
   if (entries.length > 0 && filtered.length === 0) {
