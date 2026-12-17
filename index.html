@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Gestor personal de contraseñas cifrado y local.">
+  <title>PassVault</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="PassVault inicio"><span class="brand-mark">P</span><span>PassVault</span></a>
+      <span class="secure-label"><span class="dot"></span> Bóveda local cifrada</span>
+    </header>
+
+    <section id="auth-screen" class="auth-wrap">
+      <div class="auth-card">
+        <div class="hero-icon">⌑</div>
+        <p class="eyebrow">TU ESPACIO PRIVADO</p>
+        <h1 id="auth-title">Tu seguridad empieza aquí.</h1>
+        <p id="auth-description" class="muted">Crea tu bóveda personal. Tu contraseña maestra no se almacena.</p>
+        <form id="auth-form">
+          <label for="master-password">Contraseña maestra</label>
+          <input id="master-password" type="password" autocomplete="current-password" minlength="12" required placeholder="Mínimo 12 caracteres">
+          <div id="confirm-wrap" class="hidden">
+            <label for="confirm-password">Confirma tu contraseña maestra</label>
+            <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" placeholder="Repite tu contraseña">
+          </div>
+          <p id="auth-error" class="error hidden" role="alert"></p>
+          <button id="auth-submit" class="button primary full" type="submit">Desbloquear bóveda</button>
+        </form>
+        <p id="first-time-note" class="fine-print">La bóveda se cifra en este navegador. Si olvidas la contraseña maestra y no tienes un backup, no será posible recuperar tus datos.</p>
+      </div>
+      <div class="auth-foot">AES-256-GCM <span>·</span> PBKDF2-SHA-256 <span>·</span> Almacenamiento local</div>
+    </section>
+
+    <section id="vault-screen" class="hidden">
+      <div class="welcome-row">
+        <div>
+          <p class="eyebrow">TU BÓVEDA</p>
+          <h1>Contraseñas</h1>
+          <p class="muted">Tus credenciales, organizadas y protegidas.</p>
+        </div>
+        <button id="lock-button" class="button ghost" type="button">⌑ Bloquear</button>
+      </div>
+
+      <div class="stats-grid">
+        <article class="stat-card"><span class="stat-icon">▤</span><div><strong id="total-count">0</strong><span>Credenciales</span></div></article>
+        <article class="stat-card"><span class="stat-icon">◈</span><div><strong id="category-count">0</strong><span>Categorías</span></div></article>
+        <article class="stat-card"><span class="stat-icon">✓</span><div><strong>Local</strong><span>Datos cifrados</span></div></article>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Buscar por servicio, usuario..." aria-label="Buscar credenciales"></div>
+        <button id="add-button" class="button primary" type="button">＋ Añadir</button>
+      </div>
+
+      <div class="section-heading"><h2>Mis accesos</h2><span id="result-count" class="muted small">0 elementos</span></div>
+      <div id="entries-list" class="entries-list"></div>
+      <div id="empty-state" class="empty-state">
+        <div class="empty-icon">▤</div>
+        <h3>Tu bóveda está lista</h3>
+        <p class="muted">Añade tu primera cuenta para empezar a organizar tus accesos.</p>
+        <button class="button secondary" id="empty-add-button" type="button">＋ Añadir primera contraseña</button>
+      </div>
+
+      <section class="tools-panel">
+        <div><h3>Herramientas de bóveda</h3><p class="muted small">Administra tus copias de seguridad y genera claves.</p></div>
+        <div class="tool-actions">
+          <button id="generator-button" class="button secondary" type="button">Generar contraseña</button>
+          <button id="export-button" class="button secondary" type="button">Exportar backup cifrado</button>
+          <label class="button secondary file-button">Importar backup<input id="import-input" type="file" accept="application/json,.json"></label>
+        </div>
+      </section>
+      <footer class="app-footer">PassVault · Esta bóveda existe únicamente en este navegador/dispositivo.</footer>
+    </section>
+  </main>
+
+  <dialog id="entry-dialog" class="dialog">
+    <form id="entry-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">CREDENCIAL</p><h2 id="entry-dialog-title">Añadir acceso</h2></div><button class="icon-button" type="button" data-close="entry-dialog" aria-label="Cerrar">×</button></div>
+      <input id="entry-id" type="hidden">
+      <label for="entry-title">Servicio o sitio <span class="required">*</span></label>
+      <input id="entry-title" required maxlength="80" placeholder="Ej. Google, GitHub, Banco">
+      <div class="form-grid">
+        <div><label for="entry-username">Usuario o correo</label><input id="entry-username" maxlength="160" autocomplete="off" placeholder="usuario@ejemplo.com"></div>
+        <div><label for="entry-category">Categoría</label><select id="entry-category"><option>Personal</option><option>Trabajo</option><option>Finanzas</option><option>Redes sociales</option><option>Compras</option><option>Otros</option></select></div>
+      </div>
+      <label for="entry-password">Contraseña <span class="required">*</span></label>
+      <div class="password-field"><input id="entry-password" type="password" required maxlength="1024" autocomplete="new-password"><button id="toggle-entry-password" class="mini-button" type="button">Mostrar</button><button id="inline-generate" class="mini-button" type="button">Generar</button></div>
+      <label for="entry-url">URL</label><input id="entry-url" type="url" maxlength="500" placeholder="https://ejemplo.com">
+      <label for="entry-notes">Notas</label><textarea id="entry-notes" rows="3" maxlength="2000" placeholder="Información adicional (opcional)"></textarea>
+      <p id="entry-error" class="error hidden" role="alert"></p>
+      <div class="dialog-actions"><button class="button ghost" type="button" data-close="entry-dialog">Cancelar</button><button class="button primary" type="submit">Guardar acceso</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="generator-dialog" class="dialog compact-dialog">
+    <form method="dialog" id="generator-form">
+      <div class="dialog-head"><div><p class="eyebrow">HERRAMIENTA</p><h2>Generador seguro</h2></div><button class="icon-button" type="button" data-close="generator-dialog">×</button></div>
+      <label for="generator-length">Longitud: <strong id="length-value">20</strong></label>
+      <input id="generator-length" type="range" min="12" max="64" value="20">
+      <div class="check-options">
+        <label><input id="gen-upper" type="checkbox" checked> Mayúsculas</label>
+        <label><input id="gen-lower" type="checkbox" checked> Minúsculas</label>
+        <label><input id="gen-numbers" type="checkbox" checked> Números</label>
+        <label><input id="gen-symbols" type="checkbox" checked> Símbolos</label>
+      </div>
+      <div class="generated-output"><input id="generated-password" readonly aria-label="Contraseña generada"><button id="regenerate-button" class="mini-button" type="button">↻</button></div>
+      <div class="dialog-actions"><button id="copy-generated" class="button secondary" type="button">Copiar</button><button id="use-generated" class="button primary" type="button">Usar contraseña</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

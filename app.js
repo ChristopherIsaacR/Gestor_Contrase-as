@@ -1,0 +1,389 @@
+import { deriveKey, encrypt, decrypt, randomBytes, toBase64, fromBase64 } from "./crypto.js";
+import { getItem, setItem } from "./storage.js";
+
+const $ = (id) => document.getElementById(id);
+const AUTH = $("auth-screen");
+const VAULT = $("vault-screen");
+const AUTH_FORM = $("auth-form");
+const MASTER = $("master-password");
+const CONFIRM = $("confirm-password");
+const CONFIRM_WRAP = $("confirm-wrap");
+const AUTH_TITLE = $("auth-title");
+const AUTH_DESC = $("auth-description");
+const AUTH_SUBMIT = $("auth-submit");
+const AUTH_ERROR = $("auth-error");
+const ENTRY_DIALOG = $("entry-dialog");
+const GENERATOR_DIALOG = $("generator-dialog");
+
+let sessionKey = null;
+let entries = [];
+let isFirstSetup = false;
+let idleTimer = null;
+let toastTimer = null;
+const AUTO_LOCK_MS = 5 * 60 * 1000;
+
+function showToast(message) {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+}
+
+function showError(element, message) {
+  element.textContent = message;
+  element.classList.remove("hidden");
+}
+function clearError(element) {
+  element.textContent = "";
+  element.classList.add("hidden");
+}
+
+function updateAuthMode(firstSetup) {
+  isFirstSetup = firstSetup;
+  CONFIRM_WRAP.classList.toggle("hidden", !firstSetup);
+  AUTH_TITLE.textContent = firstSetup ? "Crea tu bóveda segura." : "Bienvenido de nuevo.";
+  AUTH_DESC.textContent = firstSetup
+    ? "Define una contraseña maestra fuerte para proteger tus credenciales."
+    : "Introduce tu contraseña maestra para acceder a tus credenciales.";
+  AUTH_SUBMIT.textContent = firstSetup ? "Crear bóveda" : "Desbloquear bóveda";
+  $("first-time-note").textContent = firstSetup
+    ? "Tu contraseña maestra no se puede recuperar. Guárdala de forma segura y crea un backup cifrado después de añadir tus accesos."
+    : "Si olvidaste tu contraseña maestra, solo podrás recuperar tus datos mediante un backup y la contraseña correcta.";
+  MASTER.autocomplete = firstSetup ? "new-password" : "current-password";
+}
+
+async function initialize() {
+  try {
+    const salt = await getItem("salt");
+    updateAuthMode(!salt);
+  } catch (error) {
+    showError(AUTH_ERROR, "No se pudo inicializar el almacenamiento local: " + error.message);
+  }
+}
+
+AUTH_FORM.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearError(AUTH_ERROR);
+  const password = MASTER.value;
+  AUTH_SUBMIT.disabled = true;
+  AUTH_SUBMIT.textContent = "Procesando…";
+  try {
+    let salt = await getItem("salt");
+    if (!salt) {
+      if (password.length < 12) throw new Error("Usa al menos 12 caracteres para tu contraseña maestra.");
+      if (password !== CONFIRM.value) throw new Error("Las contraseñas no coinciden.");
+      salt = toBase64(randomBytes(16));
+      const key = await deriveKey(password, fromBase64(salt));
+      const verifier = await encrypt(key, { purpose: "PassVault verification", version: 1 });
+      await setItem("salt", salt);
+      await setItem("verifier", verifier);
+      await setItem("entries", await encrypt(key, []));
+      sessionKey = key;
+      entries = [];
+    } else {
+      const key = await deriveKey(password, fromBase64(salt));
+      const verifier = await getItem("verifier");
+      if (!verifier) throw new Error("La bóveda está incompleta. No se encontró el verificador.");
+      const result = await decrypt(key, verifier);
+      if (result.purpose !== "PassVault verification") throw new Error("Verificador no válido.");
+      sessionKey = key;
+      const encryptedEntries = await getItem("entries");
+      entries = encryptedEntries ? await decrypt(key, encryptedEntries) : [];
+    }
+    MASTER.value = "";
+    CONFIRM.value = "";
+    AUTH.classList.add("hidden");
+    VAULT.classList.remove("hidden");
+    renderEntries();
+    resetIdleTimer();
+    showToast(isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
+  } catch (error) {
+    sessionKey = null;
+    showError(AUTH_ERROR, error instanceof DOMException ? "No se pudo desbloquear. Comprueba tu contraseña maestra." : error.message);
+  } finally {
+    AUTH_SUBMIT.disabled = false;
+    AUTH_SUBMIT.textContent = isFirstSetup ? "Crear bóveda" : "Desbloquear bóveda";
+  }
+});
+
+async function persistEntries() {
+  if (!sessionKey) throw new Error("La bóveda está bloqueada.");
+  await setItem("entries", await encrypt(sessionKey, entries));
+}
+
+function lockVault(message = "Bóveda bloqueada") {
+  sessionKey = null;
+  entries = [];
+  clearTimeout(idleTimer);
+  ENTRY_DIALOG.close();
+  GENERATOR_DIALOG.close();
+  VAULT.classList.add("hidden");
+  AUTH.classList.remove("hidden");
+  MASTER.value = "";
+  CONFIRM.value = "";
+  clearError(AUTH_ERROR);
+  getItem("salt").then(salt => updateAuthMode(!salt));
+  showToast(message);
+}
+
+function resetIdleTimer() {
+  clearTimeout(idleTimer);
+  if (sessionKey) idleTimer = setTimeout(() => lockVault("Bloqueo automático por inactividad"), AUTO_LOCK_MS);
+}
+["pointerdown", "keydown", "touchstart", "mousemove"].forEach(type =>
+  document.addEventListener(type, () => { if (sessionKey) resetIdleTimer(); }, { passive: true })
+);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && sessionKey) {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => lockVault("Bóveda bloqueada al dejar la aplicación"), 60 * 1000);
+  } else if (sessionKey) resetIdleTimer();
+});
+$("lock-button").addEventListener("click", () => lockVault());
+
+function escapeHTML(value = "") {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function renderEntries() {
+  const query = $("search-input").value.trim().toLowerCase();
+  const filtered = entries.filter(item =>
+    [item.title, item.username, item.category, item.url].join(" ").toLowerCase().includes(query)
+  ).sort((a, b) => a.title.localeCompare(b.title, "es"));
+  $("total-count").textContent = entries.length;
+  $("category-count").textContent = new Set(entries.map(item => item.category || "Otros")).size;
+  $("result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "elemento" : "elementos"}`;
+  $("entries-list").innerHTML = filtered.map(item => `
+    <article class="entry-card">
+      <div class="entry-avatar">${escapeHTML((item.title || "?").slice(0,1).toUpperCase())}</div>
+      <div class="entry-main">
+        <h3>${escapeHTML(item.title)}</h3>
+        <div class="entry-sub">${escapeHTML(item.username || "Sin usuario")}</div>
+        <div class="entry-meta">${escapeHTML(item.category || "Otros")}</div>
+      </div>
+      <div class="entry-actions">
+        <button class="mini-button" data-action="copy" data-id="${escapeHTML(item.id)}" type="button">Copiar</button>
+        <button class="mini-button" data-action="edit" data-id="${escapeHTML(item.id)}" type="button">Editar</button>
+        <button class="mini-button" data-action="delete" data-id="${escapeHTML(item.id)}" type="button" aria-label="Eliminar ${escapeHTML(item.title)}">×</button>
+      </div>
+    </article>`).join("");
+  $("empty-state").classList.toggle("hidden", entries.length > 0);
+  $("entries-list").classList.toggle("hidden", filtered.length === 0);
+  if (entries.length > 0 && filtered.length === 0) {
+    $("entries-list").innerHTML = "";
+    $("empty-state").classList.remove("hidden");
+    $("empty-state").querySelector("h3").textContent = "No encontramos resultados";
+    $("empty-state").querySelector("p").textContent = "Prueba con otro término de búsqueda.";
+    $("empty-state").querySelector("button").classList.add("hidden");
+  } else {
+    $("empty-state").querySelector("h3").textContent = "Tu bóveda está lista";
+    $("empty-state").querySelector("p").textContent = "Añade tu primera cuenta para empezar a organizar tus accesos.";
+    $("empty-state").querySelector("button").classList.remove("hidden");
+  }
+}
+
+$("search-input").addEventListener("input", renderEntries);
+$("add-button").addEventListener("click", () => openEntryDialog());
+$("empty-add-button").addEventListener("click", () => openEntryDialog());
+
+function openEntryDialog(item = null) {
+  clearError($("entry-error"));
+  $("entry-form").reset();
+  $("entry-id").value = item?.id || "";
+  $("entry-dialog-title").textContent = item ? "Editar acceso" : "Añadir acceso";
+  $("entry-title").value = item?.title || "";
+  $("entry-username").value = item?.username || "";
+  $("entry-category").value = item?.category || "Personal";
+  $("entry-password").value = item?.password || "";
+  $("entry-url").value = item?.url || "";
+  $("entry-notes").value = item?.notes || "";
+  $("entry-password").type = "password";
+  $("toggle-entry-password").textContent = "Mostrar";
+  ENTRY_DIALOG.showModal();
+  $("entry-title").focus();
+}
+
+$("entry-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearError($("entry-error"));
+  const id = $("entry-id").value || crypto.randomUUID();
+  const item = {
+    id,
+    title: $("entry-title").value.trim(),
+    username: $("entry-username").value.trim(),
+    category: $("entry-category").value,
+    password: $("entry-password").value,
+    url: $("entry-url").value.trim(),
+    notes: $("entry-notes").value.trim(),
+    updatedAt: new Date().toISOString()
+  };
+  try {
+    if (!item.title || !item.password) throw new Error("El servicio y la contraseña son obligatorios.");
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index >= 0) entries[index] = item; else entries.push(item);
+    await persistEntries();
+    ENTRY_DIALOG.close();
+    renderEntries();
+    showToast(index >= 0 ? "Acceso actualizado" : "Acceso guardado");
+  } catch (error) { showError($("entry-error"), error.message); }
+});
+
+$("entries-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const item = entries.find(entry => entry.id === button.dataset.id);
+  if (!item) return;
+  if (button.dataset.action === "edit") openEntryDialog(item);
+  if (button.dataset.action === "delete") {
+    if (!confirm(`¿Eliminar el acceso de "${item.title}"? Esta acción no se puede deshacer.`)) return;
+    entries = entries.filter(entry => entry.id !== item.id);
+    await persistEntries();
+    renderEntries();
+    showToast("Acceso eliminado");
+  }
+  if (button.dataset.action === "copy") await copySecret(item.password);
+});
+
+async function copySecret(secret) {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Portapapeles no disponible");
+    await navigator.clipboard.writeText(secret);
+    showToast("Copiado. Se intentará limpiar el portapapeles en 30 segundos.");
+    setTimeout(async () => {
+      try {
+        // Solo limpia si el portapapeles aún contiene el secreto copiado.
+        if (navigator.clipboard.readText && await navigator.clipboard.readText() === secret) {
+          await navigator.clipboard.writeText("");
+        }
+      } catch { /* El navegador puede bloquear la lectura/escritura posterior. */ }
+    }, 30000);
+  } catch {
+    showToast("No se pudo acceder al portapapeles. Comprueba los permisos del navegador.");
+  }
+}
+
+$("toggle-entry-password").addEventListener("click", () => {
+  const input = $("entry-password");
+  input.type = input.type === "password" ? "text" : "password";
+  $("toggle-entry-password").textContent = input.type === "password" ? "Mostrar" : "Ocultar";
+});
+$("inline-generate").addEventListener("click", () => {
+  $("entry-password").value = generatePassword(20, true, true, true, true);
+  $("entry-password").type = "text";
+  $("toggle-entry-password").textContent = "Ocultar";
+});
+
+function generatePassword(length, upper, lower, numbers, symbols) {
+  let alphabet = "";
+  const groups = [];
+  if (upper) groups.push("ABCDEFGHJKLMNPQRSTUVWXYZ");
+  if (lower) groups.push("abcdefghijkmnopqrstuvwxyz");
+  if (numbers) groups.push("23456789");
+  if (symbols) groups.push("!@#$%^&*()-_=+[]{}?");
+  groups.forEach(group => alphabet += group);
+  if (!alphabet) throw new Error("Selecciona al menos un tipo de carácter.");
+  const randomIndex = max => {
+    const limit = Math.floor(256 / max) * max;
+    let value;
+    do { value = crypto.getRandomValues(new Uint8Array(1))[0]; } while (value >= limit);
+    return value % max;
+  };
+  const chars = groups.map(group => group[randomIndex(group.length)]);
+  while (chars.length < length) chars.push(alphabet[randomIndex(alphabet.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+$("generator-button").addEventListener("click", () => {
+  GENERATOR_DIALOG.showModal();
+  refreshGenerated();
+});
+$("generator-length").addEventListener("input", () => {
+  $("length-value").textContent = $("generator-length").value;
+  refreshGenerated();
+});
+["gen-upper", "gen-lower", "gen-numbers", "gen-symbols"].forEach(id => $(id).addEventListener("change", refreshGenerated));
+$("regenerate-button").addEventListener("click", refreshGenerated);
+function refreshGenerated() {
+  try {
+    $("generated-password").value = generatePassword(
+      Number($("generator-length").value), $("gen-upper").checked,
+      $("gen-lower").checked, $("gen-numbers").checked, $("gen-symbols").checked
+    );
+  } catch { $("generated-password").value = ""; }
+}
+$("copy-generated").addEventListener("click", () => copySecret($("generated-password").value));
+$("use-generated").addEventListener("click", () => {
+  $("entry-password").value = $("generated-password").value;
+  GENERATOR_DIALOG.close();
+  if (!ENTRY_DIALOG.open) openEntryDialog();
+  $("entry-password").value = $("generated-password").value;
+  $("entry-password").type = "text";
+});
+
+$("export-button").addEventListener("click", async () => {
+  try {
+    const salt = await getItem("salt");
+    const verifier = await getItem("verifier");
+    const vault = await getItem("entries");
+    const backup = { format: "PassVault encrypted backup", version: 1, exportedAt: new Date().toISOString(), salt, verifier, entries: vault };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `passvault-backup-${new Date().toISOString().slice(0,10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Backup cifrado exportado");
+  } catch (error) { showToast("No se pudo exportar: " + error.message); }
+});
+
+$("import-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const backup = JSON.parse(await file.text());
+    if (backup.format !== "PassVault encrypted backup" || backup.version !== 1 ||
+        !backup.salt || !backup.verifier || !backup.entries) {
+      throw new Error("El archivo no es un backup válido de PassVault.");
+    }
+    const password = prompt("Introduce la contraseña maestra del backup para verificarlo:");
+    if (password === null) return;
+    const key = await deriveKey(password, fromBase64(backup.salt));
+    const check = await decrypt(key, backup.verifier);
+    if (check.purpose !== "PassVault verification") throw new Error("La contraseña no corresponde a este backup.");
+    const restoredEntries = await decrypt(key, backup.entries);
+    if (!Array.isArray(restoredEntries)) throw new Error("El contenido de la bóveda no es válido.");
+    if (!confirm("La importación reemplazará la bóveda actual de este navegador. ¿Continuar?")) return;
+    await setItem("salt", backup.salt);
+    await setItem("verifier", backup.verifier);
+    await setItem("entries", backup.entries);
+    sessionKey = key;
+    entries = restoredEntries;
+    renderEntries();
+    showToast("Backup importado correctamente");
+  } catch (error) {
+    showToast(error instanceof DOMException ? "No se pudo descifrar. Revisa la contraseña y el archivo." : error.message);
+  }
+});
+
+document.querySelectorAll("[data-close]").forEach(button => {
+  button.addEventListener("click", () => $(button.dataset.close).close());
+});
+[ENTRY_DIALOG, GENERATOR_DIALOG].forEach(dialog => {
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dialog.close();
+  });
+});
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+initialize();
