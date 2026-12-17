@@ -26,6 +26,7 @@
         <form id="auth-form">
           <label for="master-password">Contraseña maestra</label>
           <input id="master-password" type="password" autocomplete="current-password" minlength="12" required placeholder="Mínimo 12 caracteres">
+          <div id="master-strength" class="strength-meter hidden" aria-live="polite"><div class="strength-track"><span></span></div><small></small></div>
           <div id="confirm-wrap" class="hidden">
             <label for="confirm-password">Confirma tu contraseña maestra</label>
             <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" placeholder="Repite tu contraseña">
@@ -56,6 +57,7 @@
 
       <div class="toolbar">
         <div class="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Buscar por servicio, usuario..." aria-label="Buscar credenciales"></div>
+        <select id="category-filter" class="category-filter" aria-label="Filtrar por categoría"><option value="">Todas las categorías</option></select>
         <button id="add-button" class="button primary" type="button">＋ Añadir</button>
       </div>
 
