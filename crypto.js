@@ -41,3 +41,11 @@ export async function decrypt(key, payload) {
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   return JSON.parse(decoder.decode(plaintext));
 }
+
+// Clave de acceso al servidor: derivada con otra sal, independiente de la clave que cifra los datos.
+export async function deriveAuthToken(masterPassword, salt) {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(masterPassword), "PBKDF2", false, ["deriveBits"]);
+  const authSalt = new Uint8Array([...salt, ...encoder.encode("passvault-auth")]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: authSalt, iterations: 600000, hash: "SHA-256" }, material, 256);
+  return toBase64(new Uint8Array(bits));
+}

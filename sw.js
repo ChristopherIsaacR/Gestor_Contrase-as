@@ -1,5 +1,5 @@
-const CACHE_NAME = "passvault-static-v2";
-const APP_SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/crypto.js", "/storage.js", "/manifest.json", "/icons/192.png", "/icons/512.png"];
+const CACHE_NAME = "passvault-static-v4";
+const APP_SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/crypto.js", "/config.js", "/sync.js", "/storage.js", "/manifest.json", "/icons/192.png", "/icons/512.png"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));

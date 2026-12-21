@@ -1,5 +1,6 @@
-import { deriveKey, encrypt, decrypt, randomBytes, toBase64, fromBase64 } from "./crypto.js";
+import { deriveKey, deriveAuthToken, encrypt, decrypt, randomBytes, toBase64, fromBase64 } from "./crypto.js";
 import { getItem, setItem, deleteItem } from "./storage.js";
+import * as remote from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
 const AUTH = $("auth-screen");
@@ -19,6 +20,10 @@ const AUTH_TOGGLE = $("auth-toggle");
 
 let sessionKey = null;
 let currentUser = null;
+let authToken = null;
+let vaultVersion = 0;
+let readOnly = false;
+let snapshot = "[]";
 let knownUsers = [];
 let lastUserName = "";
 let entries = [];
@@ -106,7 +111,7 @@ async function refreshAuthMode() {
   const last = await getItem("lastUser");
   lastUserName = last && knownUsers.includes(last) ? last : "";
   USERNAME.value = lastUserName;
-  updateAuthMode(knownUsers.length === 0, knownUsers.length > 0);
+  updateAuthMode(false, true);
 }
 
 AUTH_TOGGLE.addEventListener("click", () => {
@@ -114,7 +119,7 @@ AUTH_TOGGLE.addEventListener("click", () => {
   CONFIRM.value = "";
   const goingToRegister = !isFirstSetup;
   USERNAME.value = goingToRegister ? "" : lastUserName;
-  updateAuthMode(goingToRegister, knownUsers.length > 0);
+  updateAuthMode(goingToRegister, true);
   USERNAME.focus();
 });
 
@@ -127,6 +132,31 @@ async function initialize() {
   }
 }
 
+const GENERIC = "Usuario o contraseña maestra incorrectos.";
+
+async function cacheLocal(username, salt, verifier, encEntries, version) {
+  const users = await loadUsers();
+  await setItem(userKey(username, "salt"), salt);
+  await setItem(userKey(username, "verifier"), verifier);
+  await setItem(userKey(username, "entries"), encEntries);
+  await setItem(userKey(username, "version"), version);
+  if (!users.includes(username)) await setItem("users", [...users, username]);
+}
+
+async function openVault(password, salt, verifier, encEntries) {
+  const key = await deriveKey(password, fromBase64(salt));
+  let check;
+  try { check = await decrypt(key, verifier); } catch { throw new Error(GENERIC); }
+  if (check.purpose !== "PassVault verification") throw new Error(GENERIC);
+  return { key, list: encEntries ? await decrypt(key, encEntries) : [] };
+}
+
+async function readLocal(username) {
+  const [salt, verifier, encEntries] = await Promise.all(["salt", "verifier", "entries"].map(n => getItem(userKey(username, n))));
+  if (!salt || !verifier) throw new Error("La bóveda de este usuario está incompleta.");
+  return { salt, verifier, encEntries };
+}
+
 AUTH_FORM.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError(AUTH_ERROR);
@@ -135,36 +165,49 @@ AUTH_FORM.addEventListener("submit", async (event) => {
   AUTH_SUBMIT.disabled = true;
   AUTH_SUBMIT.textContent = "Procesando…";
   try {
+    if (!remote.syncEnabled) throw new Error("Falta configurar Supabase en config.js.");
     if (!USERNAME_RE.test(username)) throw new Error("El usuario debe tener de 3 a 40 caracteres: letras, números, punto, guion o guion bajo.");
-    const users = await loadUsers();
+    let key, list, version;
+    readOnly = false;
+    authToken = null;
     if (isFirstSetup) {
-      if (users.includes(username)) throw new Error("Ese usuario ya existe en este dispositivo.");
       if (password.length < 12) throw new Error("Usa al menos 12 caracteres para tu contraseña maestra.");
       if (COMMON_PASSWORDS.has(password.toLowerCase()) || password.length < 14 || !/[a-zA-Z]/.test(password) || !/[0-9\W]/.test(password)) throw new Error("Elige una contraseña maestra de al menos 14 caracteres, con letras y números o símbolos, y que no sea común.");
       if (password !== CONFIRM.value) throw new Error("Las contraseñas no coinciden.");
       const salt = toBase64(randomBytes(16));
-      const key = await deriveKey(password, fromBase64(salt));
+      key = await deriveKey(password, fromBase64(salt));
+      authToken = await deriveAuthToken(password, fromBase64(salt));
       const verifier = await encrypt(key, { purpose: "PassVault verification", version: 1 });
-      await setItem(userKey(username, "salt"), salt);
-      await setItem(userKey(username, "verifier"), verifier);
-      await setItem(userKey(username, "entries"), await encrypt(key, []));
-      await setItem("users", [...users, username]);
-      sessionKey = key;
-      entries = [];
+      const encEntries = await encrypt(key, []);
+      try { version = await remote.create(username, authToken, salt, verifier, encEntries); }
+      catch (e) { throw new Error(e.message === "USER_EXISTS" ? "Ese usuario ya existe. Inicia sesión o elige otro nombre." : e.offline ? "Necesitas conexión a internet para crear el usuario." : e.message); }
+      list = [];
+      await cacheLocal(username, salt, verifier, encEntries, version);
     } else {
-      const generic = "Usuario o contraseña maestra incorrectos.";
-      if (!users.includes(username)) throw new Error(generic);
-      const salt = await getItem(userKey(username, "salt"));
-      const verifier = await getItem(userKey(username, "verifier"));
-      if (!salt || !verifier) throw new Error("La bóveda de este usuario está incompleta.");
-      const key = await deriveKey(password, fromBase64(salt));
-      let result;
-      try { result = await decrypt(key, verifier); } catch { throw new Error(generic); }
-      if (result.purpose !== "PassVault verification") throw new Error(generic);
-      sessionKey = key;
-      const encryptedEntries = await getItem(userKey(username, "entries"));
-      entries = encryptedEntries ? await decrypt(key, encryptedEntries) : [];
+      let salt, verifier, encEntries, offline = false, migrate = false;
+      try { salt = await remote.getSalt(username); } catch (e) { if (!e.offline) throw e; offline = true; }
+      if (offline || !salt) {
+        if (!(await loadUsers()).includes(username)) throw new Error(offline ? "Sin conexión. Conéctate a internet para iniciar sesión en este dispositivo." : GENERIC);
+        ({ salt, verifier, encEntries } = await readLocal(username));
+        offline ? (readOnly = true) : (migrate = true);
+      } else {
+        authToken = await deriveAuthToken(password, fromBase64(salt));
+        let data;
+        try { data = await remote.get(username, authToken); }
+        catch (e) { throw new Error(e.message === "BAD_AUTH" ? GENERIC : e.message); }
+        ({ salt, verifier, entries: encEntries, version } = data);
+      }
+      ({ key, list } = await openVault(password, salt, verifier, encEntries));
+      if (migrate) {
+        authToken = await deriveAuthToken(password, fromBase64(salt));
+        version = await remote.create(username, authToken, salt, verifier, encEntries);
+      }
+      if (!readOnly) await cacheLocal(username, salt, verifier, encEntries, version);
     }
+    sessionKey = key;
+    entries = list;
+    snapshot = JSON.stringify(list);
+    vaultVersion = version || 0;
     currentUser = username;
     await setItem("lastUser", username);
     $("current-user").textContent = username;
@@ -174,10 +217,11 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     VAULT.classList.remove("hidden");
     renderEntries();
     resetIdleTimer();
-    showToast(isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
+    showToast(readOnly ? "Sin conexión: modo solo lectura" : isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
   } catch (error) {
     sessionKey = null;
     currentUser = null;
+    authToken = null;
     showError(AUTH_ERROR, error instanceof DOMException ? "No se pudo desbloquear. Comprueba tu usuario y contraseña maestra." : error.message);
   } finally {
     AUTH_SUBMIT.disabled = false;
@@ -185,14 +229,41 @@ AUTH_FORM.addEventListener("submit", async (event) => {
   }
 });
 
+async function reloadRemote() {
+  const data = await remote.get(currentUser, authToken);
+  entries = await decrypt(sessionKey, data.entries);
+  snapshot = JSON.stringify(entries);
+  vaultVersion = data.version;
+  await setItem(userKey(currentUser, "entries"), data.entries);
+  await setItem(userKey(currentUser, "version"), data.version);
+  renderEntries();
+}
+
 async function persistEntries() {
   if (!sessionKey || !currentUser) throw new Error("La bóveda está bloqueada.");
-  await setItem(userKey(currentUser, "entries"), await encrypt(sessionKey, entries));
+  try {
+    if (readOnly || !authToken) throw new Error("Sin conexión: la bóveda está en modo solo lectura.");
+    const enc = await encrypt(sessionKey, entries);
+    try { vaultVersion = await remote.save(currentUser, authToken, enc, vaultVersion); }
+    catch (e) {
+      if (e.message === "CONFLICT") { await reloadRemote(); throw new Error("Otro dispositivo modificó la bóveda. Se recargó; repite tu cambio."); }
+      throw new Error(e.offline ? "Sin conexión: no se guardó el cambio." : e.message);
+    }
+    snapshot = JSON.stringify(entries);
+    await setItem(userKey(currentUser, "entries"), enc);
+    await setItem(userKey(currentUser, "version"), vaultVersion);
+  } catch (error) {
+    entries = JSON.parse(snapshot);
+    renderEntries();
+    throw error;
+  }
 }
 
 function lockVault(message = "Bóveda bloqueada") {
   sessionKey = null;
   currentUser = null;
+  authToken = null;
+  readOnly = false;
   entries = [];
   clearTimeout(idleTimer);
   ENTRY_DIALOG.close();
@@ -227,17 +298,33 @@ function escapeHTML(value = "") {
   })[char]);
 }
 
+// Nombres de archivo dentro de /icons/ (Vercel distingue mayúsculas: X.svg ≠ x.svg).
+const SERVICE_ICONS = [
+  [["google", "gmail"], "google"],
+  [["github"], "github"],
+  [["facebook"], "facebook"],
+  [["instagram"], "instagram"],
+  [["telegram"], "telegram"],
+  [["tiktok", "tik-tok"], "tik-tok"],
+  [["twitter", "x.com"], "X"],
+  [["youtube"], "youtube"],
+  [["correo", "mail", "outlook", "hotmail", "yahoo"], "correo"]
+];
+
 function serviceIcon(item) {
-  const fallback = escapeHTML((item.title || "?").slice(0, 1).toUpperCase());
+  const letter = (item.title || "?").trim().slice(0, 1).toUpperCase();
   const text = `${item.title || ""} ${item.url || ""}`.toLowerCase();
-  const known = ["google", "github", "microsoft", "facebook", "instagram", "netflix", "amazon", "apple", "linkedin", "twitter", "x.com", "discord", "spotify", "youtube"];
-  const service = known.find(name => text.includes(name));
-  if (service) return `<img src="/icons/services/${service.replace("x.com", "x")}.svg" alt="" onerror="this.replaceWith(document.createTextNode('${fallback}'))">`;
-  let host = "";
-  try { host = new URL(item.url).hostname.replace(/^www\./, ""); } catch {}
-  if (host) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${fallback}'))">`;
-  return escapeHTML((item.title || "?").slice(0,1).toUpperCase());
+  const isX = (item.title || "").trim().toLowerCase() === "x";
+  const match = isX ? "X" : SERVICE_ICONS.find(([names]) => names.some(name => text.includes(name)))?.[1];
+  if (match) return `<img src="/icons/${match}.svg" alt="" data-fallback="${escapeHTML(letter)}">`;
+  return escapeHTML(letter);
 }
+
+// Los eventos "error" no burbujean y el CSP bloquea onerror en línea: se escucha en captura.
+$("entries-list").addEventListener("error", (event) => {
+  const img = event.target;
+  if (img.tagName === "IMG") img.replaceWith(document.createTextNode(img.dataset.fallback || "?"));
+}, true);
 
 function renderEntries() {
   const query = $("search-input").value.trim().toLowerCase();
@@ -345,9 +432,8 @@ $("entries-list").addEventListener("click", async (event) => {
   if (button.dataset.action === "delete") {
     if (!confirm(`¿Eliminar el acceso de "${item.title}"? Esta acción no se puede deshacer.`)) return;
     entries = entries.filter(entry => entry.id !== item.id);
-    await persistEntries();
-    renderEntries();
-    showToast("Acceso eliminado");
+    try { await persistEntries(); renderEntries(); showToast("Acceso eliminado"); }
+    catch (error) { showToast(error.message); }
   }
   if (button.dataset.action === "copy") await copySecret(item.password);
 });
