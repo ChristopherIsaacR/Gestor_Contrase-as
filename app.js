@@ -211,6 +211,7 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     currentUser = username;
     await setItem("lastUser", username);
     $("current-user").textContent = username;
+    setSyncStatus(readOnly ? "Sin conexión · solo lectura" : `Sincronizado · versión ${vaultVersion} · ${entries.length} accesos`);
     MASTER.value = "";
     CONFIRM.value = "";
     AUTH.classList.add("hidden");
@@ -227,6 +228,21 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     AUTH_SUBMIT.disabled = false;
     AUTH_SUBMIT.textContent = isFirstSetup ? "Crear bóveda" : "Desbloquear bóveda";
   }
+});
+
+function setSyncStatus(message, isError = false) {
+  const el = $("sync-status");
+  el.textContent = message;
+  el.style.color = isError ? "var(--danger)" : "";
+}
+
+$("sync-button").addEventListener("click", async () => {
+  try {
+    if (!authToken || readOnly) throw new Error("Sin conexión o sesión de solo lectura.");
+    await reloadRemote();
+    setSyncStatus(`Sincronizado · versión ${vaultVersion} · ${entries.length} accesos`);
+    showToast("Bóveda actualizada desde el servidor");
+  } catch (error) { setSyncStatus("Error al sincronizar: " + error.message, true); }
 });
 
 async function reloadRemote() {
@@ -252,7 +268,9 @@ async function persistEntries() {
     snapshot = JSON.stringify(entries);
     await setItem(userKey(currentUser, "entries"), enc);
     await setItem(userKey(currentUser, "version"), vaultVersion);
+    setSyncStatus(`Sincronizado · versión ${vaultVersion} · ${entries.length} accesos`);
   } catch (error) {
+    setSyncStatus("Error al sincronizar: " + error.message, true);
     entries = JSON.parse(snapshot);
     renderEntries();
     throw error;
@@ -323,7 +341,11 @@ function serviceIcon(item) {
 // Los eventos "error" no burbujean y el CSP bloquea onerror en línea: se escucha en captura.
 $("entries-list").addEventListener("error", (event) => {
   const img = event.target;
-  if (img.tagName === "IMG") img.replaceWith(document.createTextNode(img.dataset.fallback || "?"));
+  if (img.tagName !== "IMG") return;
+  const exts = ["svg", "png", "webp", "jpg"], next = Number(img.dataset.i || 0) + 1;
+  console.warn("Ícono no cargó:", img.src);
+  if (next < exts.length) { img.dataset.i = next; img.src = img.src.replace(/\.\w+$/, "." + exts[next]); }
+  else img.replaceWith(document.createTextNode(img.dataset.fallback || "?"));
 }, true);
 
 function renderEntries() {

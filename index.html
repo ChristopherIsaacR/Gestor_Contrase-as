@@ -49,6 +49,7 @@
           <p class="eyebrow">TU BÓVEDA · <span id="current-user"></span></p>
           <h1>Contraseñas</h1>
           <p class="muted">Tus credenciales, organizadas y protegidas.</p>
+          <p id="sync-status" class="muted small"></p>
         </div>
         <button id="lock-button" class="button ghost" type="button">⌑ Bloquear</button>
       </div>
@@ -77,6 +78,7 @@
       <section class="tools-panel">
         <div><h3>Herramientas de bóveda</h3><p class="muted small">Administra tus copias de seguridad y genera claves.</p></div>
         <div class="tool-actions">
+          <button id="sync-button" class="button secondary" type="button">↻ Sincronizar</button>
           <button id="generator-button" class="button secondary" type="button">Generar contraseña</button>
           <button id="export-button" class="button secondary" type="button">Exportar backup cifrado</button>
           <label class="button secondary file-button">Importar backup<input id="import-input" type="file" accept="application/json,.json"></label>
