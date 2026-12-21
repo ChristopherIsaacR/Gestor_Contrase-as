@@ -1,4 +1,4 @@
-const CACHE_NAME = "passvault-static-v1";
+const CACHE_NAME = "passvault-static-v2";
 const APP_SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/crypto.js", "/storage.js", "/manifest.json", "/icons/192.png", "/icons/512.png"];
 
 self.addEventListener("install", event => {

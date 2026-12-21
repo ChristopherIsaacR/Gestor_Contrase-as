@@ -24,6 +24,8 @@
         <h1 id="auth-title">Tu seguridad empieza aquí.</h1>
         <p id="auth-description" class="muted">Crea tu bóveda personal. Tu contraseña maestra no se almacena.</p>
         <form id="auth-form">
+          <label for="username">Usuario</label>
+          <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="40" placeholder="Tu nombre de usuario">
           <label for="master-password">Contraseña maestra</label>
           <input id="master-password" type="password" autocomplete="current-password" minlength="12" required placeholder="Mínimo 12 caracteres">
           <div id="master-strength" class="strength-meter hidden" aria-live="polite"><div class="strength-track"><span></span></div><small></small></div>
@@ -33,7 +35,9 @@
           </div>
           <p id="auth-error" class="error hidden" role="alert"></p>
           <button id="auth-submit" class="button primary full" type="submit">Desbloquear bóveda</button>
+          <button id="auth-toggle" class="link-button hidden" type="button"></button>
         </form>
+        <label class="button ghost file-button auth-import">Importar backup<input id="import-input-auth" type="file" accept="application/json,.json"></label>
         <p id="first-time-note" class="fine-print">La bóveda se cifra en este navegador. Si olvidas la contraseña maestra y no tienes un backup, no será posible recuperar tus datos.</p>
       </div>
       <div class="auth-foot">AES-256-GCM <span>·</span> PBKDF2-SHA-256 <span>·</span> Almacenamiento local</div>
@@ -42,7 +46,7 @@
     <section id="vault-screen" class="hidden">
       <div class="welcome-row">
         <div>
-          <p class="eyebrow">TU BÓVEDA</p>
+          <p class="eyebrow">TU BÓVEDA · <span id="current-user"></span></p>
           <h1>Contraseñas</h1>
           <p class="muted">Tus credenciales, organizadas y protegidas.</p>
         </div>

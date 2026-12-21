@@ -1,5 +1,5 @@
 import { deriveKey, encrypt, decrypt, randomBytes, toBase64, fromBase64 } from "./crypto.js";
-import { getItem, setItem } from "./storage.js";
+import { getItem, setItem, deleteItem } from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
 const AUTH = $("auth-screen");
@@ -14,8 +14,13 @@ const AUTH_SUBMIT = $("auth-submit");
 const AUTH_ERROR = $("auth-error");
 const ENTRY_DIALOG = $("entry-dialog");
 const GENERATOR_DIALOG = $("generator-dialog");
+const USERNAME = $("username");
+const AUTH_TOGGLE = $("auth-toggle");
 
 let sessionKey = null;
+let currentUser = null;
+let knownUsers = [];
+let lastUserName = "";
 let entries = [];
 let isFirstSetup = false;
 let idleTimer = null;
@@ -55,24 +60,68 @@ function clearError(element) {
   element.classList.add("hidden");
 }
 
-function updateAuthMode(firstSetup) {
+const USERNAME_RE = /^[\p{L}\p{N}._-]{3,40}$/u;
+const BACKUP_FORMAT = "PassVault encrypted backup";
+const normalizeUser = (value = "") => value.trim().normalize("NFC").toLowerCase();
+const userKey = (user, name) => `u:${user}:${name}`;
+const loadUsers = async () => (await getItem("users")) || [];
+
+// Migra la bóveda de la versión anterior (una sola, sin usuario) al usuario "principal".
+async function migrateLegacyVault() {
+  const legacySalt = await getItem("salt");
+  if (!legacySalt) return;
+  const legacyVerifier = await getItem("verifier");
+  if (!legacyVerifier) return;
+  const users = await loadUsers();
+  if (users.includes("principal")) return;
+  const legacyEntries = await getItem("entries");
+  await setItem(userKey("principal", "salt"), legacySalt);
+  await setItem(userKey("principal", "verifier"), legacyVerifier);
+  if (legacyEntries) await setItem(userKey("principal", "entries"), legacyEntries);
+  await setItem("users", [...users, "principal"]);
+  await deleteItem("salt"); await deleteItem("verifier"); await deleteItem("entries");
+}
+
+function updateAuthMode(firstSetup, hasUsers = true) {
   isFirstSetup = firstSetup;
   CONFIRM_WRAP.classList.toggle("hidden", !firstSetup);
+  AUTH_TOGGLE.classList.toggle("hidden", !hasUsers);
+  AUTH_TOGGLE.textContent = firstSetup ? "Ya tengo un usuario · Iniciar sesión" : "Crear un usuario nuevo";
   AUTH_TITLE.textContent = firstSetup ? "Crea tu bóveda segura." : "Bienvenido de nuevo.";
   AUTH_DESC.textContent = firstSetup
-    ? "Define una contraseña maestra fuerte para proteger tus credenciales."
-    : "Introduce tu contraseña maestra para acceder a tus credenciales.";
+    ? "Elige un usuario y una contraseña maestra fuerte para proteger tus credenciales."
+    : "Introduce tu usuario y tu contraseña maestra para acceder.";
   AUTH_SUBMIT.textContent = firstSetup ? "Crear bóveda" : "Desbloquear bóveda";
   $("first-time-note").textContent = firstSetup
     ? "Tu contraseña maestra no se puede recuperar. Guárdala de forma segura y crea un backup cifrado después de añadir tus accesos."
     : "Si olvidaste tu contraseña maestra, solo podrás recuperar tus datos mediante un backup y la contraseña correcta.";
   MASTER.autocomplete = firstSetup ? "new-password" : "current-password";
+  USERNAME.autocomplete = "username";
+  clearError(AUTH_ERROR);
+  updateMasterStrength();
 }
+
+async function refreshAuthMode() {
+  knownUsers = await loadUsers();
+  const last = await getItem("lastUser");
+  lastUserName = last && knownUsers.includes(last) ? last : "";
+  USERNAME.value = lastUserName;
+  updateAuthMode(knownUsers.length === 0, knownUsers.length > 0);
+}
+
+AUTH_TOGGLE.addEventListener("click", () => {
+  MASTER.value = "";
+  CONFIRM.value = "";
+  const goingToRegister = !isFirstSetup;
+  USERNAME.value = goingToRegister ? "" : lastUserName;
+  updateAuthMode(goingToRegister, knownUsers.length > 0);
+  USERNAME.focus();
+});
 
 async function initialize() {
   try {
-    const salt = await getItem("salt");
-    updateAuthMode(!salt);
+    await migrateLegacyVault();
+    await refreshAuthMode();
   } catch (error) {
     showError(AUTH_ERROR, "No se pudo inicializar el almacenamiento local: " + error.message);
   }
@@ -82,32 +131,43 @@ AUTH_FORM.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError(AUTH_ERROR);
   const password = MASTER.value;
+  const username = normalizeUser(USERNAME.value);
   AUTH_SUBMIT.disabled = true;
   AUTH_SUBMIT.textContent = "Procesando…";
   try {
-    let salt = await getItem("salt");
-    if (!salt) {
+    if (!USERNAME_RE.test(username)) throw new Error("El usuario debe tener de 3 a 40 caracteres: letras, números, punto, guion o guion bajo.");
+    const users = await loadUsers();
+    if (isFirstSetup) {
+      if (users.includes(username)) throw new Error("Ese usuario ya existe en este dispositivo.");
       if (password.length < 12) throw new Error("Usa al menos 12 caracteres para tu contraseña maestra.");
       if (COMMON_PASSWORDS.has(password.toLowerCase()) || password.length < 14 || !/[a-zA-Z]/.test(password) || !/[0-9\W]/.test(password)) throw new Error("Elige una contraseña maestra de al menos 14 caracteres, con letras y números o símbolos, y que no sea común.");
       if (password !== CONFIRM.value) throw new Error("Las contraseñas no coinciden.");
-      salt = toBase64(randomBytes(16));
+      const salt = toBase64(randomBytes(16));
       const key = await deriveKey(password, fromBase64(salt));
       const verifier = await encrypt(key, { purpose: "PassVault verification", version: 1 });
-      await setItem("salt", salt);
-      await setItem("verifier", verifier);
-      await setItem("entries", await encrypt(key, []));
+      await setItem(userKey(username, "salt"), salt);
+      await setItem(userKey(username, "verifier"), verifier);
+      await setItem(userKey(username, "entries"), await encrypt(key, []));
+      await setItem("users", [...users, username]);
       sessionKey = key;
       entries = [];
     } else {
+      const generic = "Usuario o contraseña maestra incorrectos.";
+      if (!users.includes(username)) throw new Error(generic);
+      const salt = await getItem(userKey(username, "salt"));
+      const verifier = await getItem(userKey(username, "verifier"));
+      if (!salt || !verifier) throw new Error("La bóveda de este usuario está incompleta.");
       const key = await deriveKey(password, fromBase64(salt));
-      const verifier = await getItem("verifier");
-      if (!verifier) throw new Error("La bóveda está incompleta. No se encontró el verificador.");
-      const result = await decrypt(key, verifier);
-      if (result.purpose !== "PassVault verification") throw new Error("Verificador no válido.");
+      let result;
+      try { result = await decrypt(key, verifier); } catch { throw new Error(generic); }
+      if (result.purpose !== "PassVault verification") throw new Error(generic);
       sessionKey = key;
-      const encryptedEntries = await getItem("entries");
+      const encryptedEntries = await getItem(userKey(username, "entries"));
       entries = encryptedEntries ? await decrypt(key, encryptedEntries) : [];
     }
+    currentUser = username;
+    await setItem("lastUser", username);
+    $("current-user").textContent = username;
     MASTER.value = "";
     CONFIRM.value = "";
     AUTH.classList.add("hidden");
@@ -117,7 +177,8 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     showToast(isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
   } catch (error) {
     sessionKey = null;
-    showError(AUTH_ERROR, error instanceof DOMException ? "No se pudo desbloquear. Comprueba tu contraseña maestra." : error.message);
+    currentUser = null;
+    showError(AUTH_ERROR, error instanceof DOMException ? "No se pudo desbloquear. Comprueba tu usuario y contraseña maestra." : error.message);
   } finally {
     AUTH_SUBMIT.disabled = false;
     AUTH_SUBMIT.textContent = isFirstSetup ? "Crear bóveda" : "Desbloquear bóveda";
@@ -125,12 +186,13 @@ AUTH_FORM.addEventListener("submit", async (event) => {
 });
 
 async function persistEntries() {
-  if (!sessionKey) throw new Error("La bóveda está bloqueada.");
-  await setItem("entries", await encrypt(sessionKey, entries));
+  if (!sessionKey || !currentUser) throw new Error("La bóveda está bloqueada.");
+  await setItem(userKey(currentUser, "entries"), await encrypt(sessionKey, entries));
 }
 
 function lockVault(message = "Bóveda bloqueada") {
   sessionKey = null;
+  currentUser = null;
   entries = [];
   clearTimeout(idleTimer);
   ENTRY_DIALOG.close();
@@ -140,7 +202,7 @@ function lockVault(message = "Bóveda bloqueada") {
   MASTER.value = "";
   CONFIRM.value = "";
   clearError(AUTH_ERROR);
-  getItem("salt").then(salt => updateAuthMode(!salt));
+  refreshAuthMode();
   showToast(message);
 }
 
@@ -372,50 +434,74 @@ $("use-generated").addEventListener("click", () => {
 
 $("export-button").addEventListener("click", async () => {
   try {
-    const salt = await getItem("salt");
-    const verifier = await getItem("verifier");
-    const vault = await getItem("entries");
-    const backup = { format: "PassVault encrypted backup", version: 1, exportedAt: new Date().toISOString(), salt, verifier, entries: vault };
+    if (!currentUser) throw new Error("Inicia sesión primero.");
+    const [salt, verifier, vault] = await Promise.all([
+      getItem(userKey(currentUser, "salt")), getItem(userKey(currentUser, "verifier")), getItem(userKey(currentUser, "entries"))
+    ]);
+    const backup = { format: BACKUP_FORMAT, version: 2, username: currentUser, exportedAt: new Date().toISOString(), salt, verifier, entries: vault };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `passvault-backup-${new Date().toISOString().slice(0,10)}.json`;
+    link.download = `passvault-${currentUser}-${new Date().toISOString().slice(0,10)}.json`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast("Backup cifrado exportado");
   } catch (error) { showToast("No se pudo exportar: " + error.message); }
 });
 
-$("import-input").addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
+async function importBackup(file) {
   try {
     const backup = JSON.parse(await file.text());
-    if (backup.format !== "PassVault encrypted backup" || backup.version !== 1 ||
+    if (backup.format !== BACKUP_FORMAT || ![1, 2].includes(backup.version) ||
         !backup.salt || !backup.verifier || !backup.entries) {
       throw new Error("El archivo no es un backup válido de PassVault.");
     }
-    const password = prompt("Introduce la contraseña maestra del backup para verificarlo:");
+    let username = backup.version === 2 ? normalizeUser(backup.username) : "";
+    if (!username) {
+      const typed = prompt("Este backup no indica el usuario. Escribe el nombre de usuario con el que quieres guardarlo:");
+      if (typed === null) return;
+      username = normalizeUser(typed);
+    }
+    if (!USERNAME_RE.test(username)) throw new Error("Nombre de usuario no válido.");
+    const password = prompt(`Introduce la contraseña maestra del backup de "${username}" para verificarlo:`);
     if (password === null) return;
     const key = await deriveKey(password, fromBase64(backup.salt));
     const check = await decrypt(key, backup.verifier);
     if (check.purpose !== "PassVault verification") throw new Error("La contraseña no corresponde a este backup.");
     const restoredEntries = await decrypt(key, backup.entries);
     if (!Array.isArray(restoredEntries)) throw new Error("El contenido de la bóveda no es válido.");
-    if (!confirm("La importación reemplazará la bóveda actual de este navegador. ¿Continuar?")) return;
-    await setItem("salt", backup.salt);
-    await setItem("verifier", backup.verifier);
-    await setItem("entries", backup.entries);
-    sessionKey = key;
-    entries = restoredEntries;
-    renderEntries();
-    showToast("Backup importado correctamente");
+    const users = await loadUsers();
+    const exists = users.includes(username);
+    const question = exists
+      ? `Ya existe el usuario "${username}" en este dispositivo. La importación reemplazará su bóveda. ¿Continuar?`
+      : `Se creará el usuario "${username}" con los datos del backup. ¿Continuar?`;
+    if (!confirm(question)) return;
+    await setItem(userKey(username, "salt"), backup.salt);
+    await setItem(userKey(username, "verifier"), backup.verifier);
+    await setItem(userKey(username, "entries"), backup.entries);
+    if (!exists) await setItem("users", [...users, username]);
+    if (currentUser === username) {
+      sessionKey = key;
+      entries = restoredEntries;
+      renderEntries();
+      showToast("Backup importado correctamente");
+    } else if (!currentUser) {
+      await refreshAuthMode();
+      USERNAME.value = username;
+      showToast(`Usuario "${username}" importado. Ya puedes iniciar sesión.`);
+    } else {
+      showToast(`Usuario "${username}" importado. Bloquea la bóveda para iniciar sesión con él.`);
+    }
   } catch (error) {
     showToast(error instanceof DOMException ? "No se pudo descifrar. Revisa la contraseña y el archivo." : error.message);
   }
-});
+}
+["import-input", "import-input-auth"].forEach(id => $(id).addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (file) await importBackup(file);
+}));
 
 document.querySelectorAll("[data-close]").forEach(button => {
   button.addEventListener("click", () => $(button.dataset.close).close());
