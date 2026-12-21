@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PassVault · Diagnóstico</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <h1>Diagnóstico de PassVault</h1>
+    <p class="muted">Esta página no muestra contraseñas ni claves. Toma una captura de pantalla del resultado.</p>
+    <div class="tool-actions" style="margin:16px 0">
+      <button id="rerun" class="button primary" type="button">Repetir diagnóstico</button>
+      <button id="reset" class="button secondary" type="button">Limpiar caché y service workers</button>
+    </div>
+    <pre id="out" style="white-space:pre-wrap;line-height:1.7;font-size:13px">Ejecutando…</pre>
+  </main>
+  <script type="module" src="/diag.js"></script>
+</body>
+</html>
