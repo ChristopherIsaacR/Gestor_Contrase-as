@@ -1,13 +1,20 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SUPABASE_URL as RAW_URL, SUPABASE_ANON_KEY } from "./config.js";
 
-export const syncEnabled = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("TU-PROYECTO") && !SUPABASE_ANON_KEY.includes("TU_CLAVE");
+const SUPABASE_URL = RAW_URL.trim().replace(/\/+$/, "");
+
+export const syncEnabled = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("TU-PROYECTO") && !SUPABASE_ANON_KEY.includes("TU_CLAVE") && !SUPABASE_URL.includes("COMPLETA") && !SUPABASE_ANON_KEY.includes("COMPLETA");
 
 async function rpc(name, args) {
   let res;
   try {
     res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_ANON_KEY,
+        // Las claves antiguas (eyJ...) son JWT y van también como Bearer; las nuevas (sb_publishable_...) solo en apikey.
+        ...(SUPABASE_ANON_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${SUPABASE_ANON_KEY}` } : {})
+      },
       body: JSON.stringify(args)
     });
   } catch {
