@@ -6,3 +6,6 @@
 @media(max-width:650px){.category-filter{flex:1;min-height:40px}}
 
 .link-button{display:block;width:100%;background:none;border:0;color:var(--accent);font-size:12px;font-weight:650;margin-top:14px;padding:8px;text-align:center}.link-button:hover{text-decoration:underline}.auth-import{display:block;text-align:center;margin-top:8px}#current-user{text-transform:none}
+
+/* Oculta el texto sin ser type=password, para que el navegador no ofrezca guardar/actualizar contraseñas */
+.dialog input.masked{-webkit-text-security:disc;text-security:disc}

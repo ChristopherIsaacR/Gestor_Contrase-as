@@ -414,7 +414,7 @@ function openEntryDialog(item = null) {
   $("entry-password").value = item?.password || "";
   $("entry-url").value = item?.url || "";
   $("entry-notes").value = item?.notes || "";
-  $("entry-password").type = "password";
+  $("entry-password").classList.add("masked");
   $("toggle-entry-password").textContent = "Mostrar";
   ENTRY_DIALOG.showModal();
   $("entry-title").focus();
@@ -480,12 +480,12 @@ async function copySecret(secret) {
 
 $("toggle-entry-password").addEventListener("click", () => {
   const input = $("entry-password");
-  input.type = input.type === "password" ? "text" : "password";
-  $("toggle-entry-password").textContent = input.type === "password" ? "Mostrar" : "Ocultar";
+  input.classList.toggle("masked");
+  $("toggle-entry-password").textContent = input.classList.contains("masked") ? "Mostrar" : "Ocultar";
 });
 $("inline-generate").addEventListener("click", () => {
   $("entry-password").value = generatePassword(20, true, true, true, true);
-  $("entry-password").type = "text";
+  $("entry-password").classList.remove("masked");
   $("toggle-entry-password").textContent = "Ocultar";
 });
 
@@ -537,7 +537,7 @@ $("use-generated").addEventListener("click", () => {
   GENERATOR_DIALOG.close();
   if (!ENTRY_DIALOG.open) openEntryDialog();
   $("entry-password").value = $("generated-password").value;
-  $("entry-password").type = "text";
+  $("entry-password").classList.remove("masked");
 });
 
 $("export-button").addEventListener("click", async () => {

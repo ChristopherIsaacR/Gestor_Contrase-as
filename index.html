@@ -89,7 +89,7 @@
   </main>
 
   <dialog id="entry-dialog" class="dialog">
-    <form id="entry-form" method="dialog">
+    <form id="entry-form" method="dialog" autocomplete="off">
       <div class="dialog-head"><div><p class="eyebrow">CREDENCIAL</p><h2 id="entry-dialog-title">Añadir acceso</h2></div><button class="icon-button" type="button" data-close="entry-dialog" aria-label="Cerrar">×</button></div>
       <input id="entry-id" type="hidden">
       <label for="entry-title">Servicio o sitio <span class="required">*</span></label>
@@ -99,7 +99,7 @@
         <div><label for="entry-category">Categoría</label><select id="entry-category"><option>Personal</option><option>Trabajo</option><option>Finanzas</option><option>Redes sociales</option><option>Compras</option><option>Otros</option></select></div>
       </div>
       <label for="entry-password">Contraseña <span class="required">*</span></label>
-      <div class="password-field"><input id="entry-password" type="password" required maxlength="1024" autocomplete="new-password"><button id="toggle-entry-password" class="mini-button" type="button">Mostrar</button><button id="inline-generate" class="mini-button" type="button">Generar</button></div>
+      <div class="password-field"><input id="entry-password" class="masked" type="text" required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other"><button id="toggle-entry-password" class="mini-button" type="button">Mostrar</button><button id="inline-generate" class="mini-button" type="button">Generar</button></div>
       <label for="entry-url">URL</label><input id="entry-url" type="url" maxlength="500" placeholder="https://ejemplo.com">
       <label for="entry-notes">Notas</label><textarea id="entry-notes" rows="3" maxlength="2000" placeholder="Información adicional (opcional)"></textarea>
       <p id="entry-error" class="error hidden" role="alert"></p>
