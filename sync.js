@@ -18,7 +18,7 @@ async function rpc(name, args) {
       body: JSON.stringify(args)
     });
   } catch {
-    const error = new Error("Sin conexión con el servidor.");
+    const error = new Error(navigator.onLine ? "No se pudo conectar con Supabase: revisa SUPABASE_URL en config.js y connect-src en vercel.json." : "Sin conexión a internet.");
     error.offline = true;
     throw error;
   }

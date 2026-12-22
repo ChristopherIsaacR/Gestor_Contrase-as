@@ -23,6 +23,7 @@ let currentUser = null;
 let authToken = null;
 let vaultVersion = 0;
 let readOnly = false;
+let offlineReason = "";
 let snapshot = "[]";
 let knownUsers = [];
 let lastUserName = "";
@@ -185,7 +186,7 @@ AUTH_FORM.addEventListener("submit", async (event) => {
       await cacheLocal(username, salt, verifier, encEntries, version);
     } else {
       let salt, verifier, encEntries, offline = false, migrate = false;
-      try { salt = await remote.getSalt(username); } catch (e) { if (!e.offline) throw e; offline = true; }
+      try { salt = await remote.getSalt(username); } catch (e) { if (!e.offline) throw e; offline = true; offlineReason = e.message; }
       if (offline || !salt) {
         if (!(await loadUsers()).includes(username)) throw new Error(offline ? "Sin conexión. Conéctate a internet para iniciar sesión en este dispositivo." : GENERIC);
         ({ salt, verifier, encEntries } = await readLocal(username));
@@ -211,14 +212,14 @@ AUTH_FORM.addEventListener("submit", async (event) => {
     currentUser = username;
     await setItem("lastUser", username);
     $("current-user").textContent = username;
-    setSyncStatus(readOnly ? "Sin conexión · solo lectura" : `Sincronizado · versión ${vaultVersion} · ${entries.length} accesos`);
+    setSyncStatus(readOnly ? "Solo lectura: " + offlineReason : `Sincronizado · versión ${vaultVersion} · ${entries.length} accesos`);
     MASTER.value = "";
     CONFIRM.value = "";
     AUTH.classList.add("hidden");
     VAULT.classList.remove("hidden");
     renderEntries();
     resetIdleTimer();
-    showToast(readOnly ? "Sin conexión: modo solo lectura" : isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
+    showToast(readOnly ? "Modo solo lectura (no se puede guardar)" : isFirstSetup ? "Bóveda creada correctamente" : "Bóveda desbloqueada");
   } catch (error) {
     sessionKey = null;
     currentUser = null;
@@ -258,7 +259,7 @@ async function reloadRemote() {
 async function persistEntries() {
   if (!sessionKey || !currentUser) throw new Error("La bóveda está bloqueada.");
   try {
-    if (readOnly || !authToken) throw new Error("Sin conexión: la bóveda está en modo solo lectura.");
+    if (readOnly || !authToken) throw new Error("Solo lectura: " + (offlineReason || "sin conexión con el servidor") + " Vuelve a iniciar sesión cuando haya conexión.");
     const enc = await encrypt(sessionKey, entries);
     try { vaultVersion = await remote.save(currentUser, authToken, enc, vaultVersion); }
     catch (e) {
@@ -560,52 +561,32 @@ $("export-button").addEventListener("click", async () => {
 
 async function importBackup(file) {
   try {
+    if (!sessionKey || !currentUser) throw new Error("Inicia sesión primero para importar un backup.");
+    if (readOnly || !authToken) throw new Error("No se puede importar sin conexión con el servidor.");
     const backup = JSON.parse(await file.text());
-    if (backup.format !== BACKUP_FORMAT || ![1, 2].includes(backup.version) ||
-        !backup.salt || !backup.verifier || !backup.entries) {
+    if (backup.format !== BACKUP_FORMAT || ![1, 2].includes(backup.version) || !backup.salt || !backup.verifier || !backup.entries) {
       throw new Error("El archivo no es un backup válido de PassVault.");
     }
-    let username = backup.version === 2 ? normalizeUser(backup.username) : "";
-    if (!username) {
-      const typed = prompt("Este backup no indica el usuario. Escribe el nombre de usuario con el que quieres guardarlo:");
-      if (typed === null) return;
-      username = normalizeUser(typed);
-    }
-    if (!USERNAME_RE.test(username)) throw new Error("Nombre de usuario no válido.");
-    const password = prompt(`Introduce la contraseña maestra del backup de "${username}" para verificarlo:`);
+    const password = prompt("Introduce la contraseña maestra con la que se creó este backup:");
     if (password === null) return;
     const key = await deriveKey(password, fromBase64(backup.salt));
     const check = await decrypt(key, backup.verifier);
     if (check.purpose !== "PassVault verification") throw new Error("La contraseña no corresponde a este backup.");
-    const restoredEntries = await decrypt(key, backup.entries);
-    if (!Array.isArray(restoredEntries)) throw new Error("El contenido de la bóveda no es válido.");
-    const users = await loadUsers();
-    const exists = users.includes(username);
-    const question = exists
-      ? `Ya existe el usuario "${username}" en este dispositivo. La importación reemplazará su bóveda. ¿Continuar?`
-      : `Se creará el usuario "${username}" con los datos del backup. ¿Continuar?`;
-    if (!confirm(question)) return;
-    await setItem(userKey(username, "salt"), backup.salt);
-    await setItem(userKey(username, "verifier"), backup.verifier);
-    await setItem(userKey(username, "entries"), backup.entries);
-    if (!exists) await setItem("users", [...users, username]);
-    if (currentUser === username) {
-      sessionKey = key;
-      entries = restoredEntries;
-      renderEntries();
-      showToast("Backup importado correctamente");
-    } else if (!currentUser) {
-      await refreshAuthMode();
-      USERNAME.value = username;
-      showToast(`Usuario "${username}" importado. Ya puedes iniciar sesión.`);
-    } else {
-      showToast(`Usuario "${username}" importado. Bloquea la bóveda para iniciar sesión con él.`);
-    }
+    const imported = await decrypt(key, backup.entries);
+    if (!Array.isArray(imported)) throw new Error("El contenido del backup no es válido.");
+    const ids = new Set(entries.map(e => e.id));
+    const fresh = imported.filter(e => e && e.id && e.title && !ids.has(e.id));
+    if (!fresh.length) { showToast("No hay accesos nuevos que importar"); return; }
+    if (!confirm(`Se añadirán ${fresh.length} accesos a la bóveda de "${currentUser}". ¿Continuar?`)) return;
+    entries.push(...fresh);
+    await persistEntries();
+    renderEntries();
+    showToast(`${fresh.length} accesos importados y sincronizados`);
   } catch (error) {
     showToast(error instanceof DOMException ? "No se pudo descifrar. Revisa la contraseña y el archivo." : error.message);
   }
 }
-["import-input", "import-input-auth"].forEach(id => $(id).addEventListener("change", async (event) => {
+["import-input"].forEach(id => $(id).addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (file) await importBackup(file);
