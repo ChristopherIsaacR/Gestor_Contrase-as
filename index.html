@@ -95,7 +95,7 @@
       <input id="entry-title" required maxlength="80" placeholder="Ej. Google, GitHub, Banco">
       <div class="form-grid">
         <div><label for="entry-username">Usuario o correo</label><input id="entry-username" maxlength="160" autocomplete="off" placeholder="usuario@ejemplo.com"></div>
-        <div><label for="entry-category">Categoría</label><select id="entry-category"><option>Personal</option><option>Trabajo</option><option>Finanzas</option><option>Redes sociales</option><option>Compras</option><option>Otros</option></select></div>
+        <div><label for="entry-category">Categoría</label><input id="entry-category" list="category-options" maxlength="40" autocomplete="off" placeholder="Ej. Trabajo, Banco, Familia"><datalist id="category-options"></datalist></div>
       </div>
       <label for="entry-password">Contraseña <span class="required">*</span></label>
       <div class="password-field"><input id="entry-password" class="masked" type="text" required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other"><button id="toggle-entry-password" class="mini-button" type="button">Mostrar</button><button id="inline-generate" class="mini-button" type="button">Generar</button></div>

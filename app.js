@@ -330,41 +330,42 @@ const SERVICE_ICONS = [
   [["correo", "mail", "outlook", "hotmail", "yahoo"], "correo"]
 ];
 
+const iconCandidates = (name) => ["/icons/services/", "/icons/"].flatMap(dir => ["svg", "png", "webp", "jpg"].map(ext => `${dir}${name}.${ext}`));
+
 function serviceIcon(item) {
   const letter = (item.title || "?").trim().slice(0, 1).toUpperCase();
   const text = `${item.title || ""} ${item.url || ""}`.toLowerCase();
   const isX = (item.title || "").trim().toLowerCase() === "x";
   const match = isX ? "X" : SERVICE_ICONS.find(([names]) => names.some(name => text.includes(name)))?.[1];
-  if (match) return `<img src="/icons/${match}.svg" alt="" data-fallback="${escapeHTML(letter)}">`;
+  if (match) return `<img src="${iconCandidates(match)[0]}" alt="" data-name="${match}" data-fallback="${escapeHTML(letter)}">`;
   return escapeHTML(letter);
 }
 
 // Los eventos "error" no burbujean y el CSP bloquea onerror en línea: se escucha en captura.
 $("entries-list").addEventListener("error", (event) => {
   const img = event.target;
-  if (img.tagName !== "IMG") return;
-  const exts = ["svg", "png", "webp", "jpg"], next = Number(img.dataset.i || 0) + 1;
-  console.warn("Ícono no cargó:", img.src);
-  if (next < exts.length) { img.dataset.i = next; img.src = img.src.replace(/\.\w+$/, "." + exts[next]); }
-  else img.replaceWith(document.createTextNode(img.dataset.fallback || "?"));
+  if (img.tagName !== "IMG" || !img.dataset.name) return;
+  const list = iconCandidates(img.dataset.name), next = Number(img.dataset.i || 0) + 1;
+  if (next < list.length) { img.dataset.i = next; img.src = list[next]; }
+  else { console.warn("Ícono no encontrado:", img.dataset.name); img.replaceWith(document.createTextNode(img.dataset.fallback || "?")); }
 }, true);
 
 function renderEntries() {
   const query = $("search-input").value.trim().toLowerCase();
   const categoryFilter = $("category-filter").value;
-  const categories = [...new Set(entries.map(item => item.category || "Otros"))].sort((a,b) => a.localeCompare(b,"es"));
+  const categories = [...new Set(entries.map(item => item.category || "Sin categoría"))].sort((a,b) => a.localeCompare(b,"es"));
   const filter = $("category-filter"), previous = filter.value;
   filter.innerHTML = '<option value="">Todas las categorías</option>' + categories.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join("");
   filter.value = categories.includes(previous) ? previous : "";
   const filtered = entries.filter(item =>
-    (!filter.value || (item.category || "Otros") === filter.value) &&
+    (!filter.value || (item.category || "Sin categoría") === filter.value) &&
     [item.title, item.username, item.category, item.url].join(" ").toLowerCase().includes(query)
   ).sort((a, b) => a.title.localeCompare(b.title, "es"));
   $("total-count").textContent = entries.length;
-  $("category-count").textContent = new Set(entries.map(item => item.category || "Otros")).size;
+  $("category-count").textContent = new Set(entries.map(item => item.category || "Sin categoría")).size;
   $("result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "elemento" : "elementos"}`;
   const groups = filtered.reduce((result, item) => {
-    const category = item.category || "Otros";
+    const category = item.category || "Sin categoría";
     (result[category] ||= []).push(item);
     return result;
   }, {});
@@ -376,7 +377,7 @@ function renderEntries() {
       <div class="entry-main">
         <h3>${escapeHTML(item.title)}</h3>
         <div class="entry-sub">${escapeHTML(item.username || "Sin usuario")}</div>
-        <div class="entry-meta">${escapeHTML(item.category || "Otros")}</div>
+        <div class="entry-meta">${escapeHTML(item.category || "Sin categoría")}</div>
       </div>
       <div class="entry-actions">
         <button class="mini-button" data-action="copy" data-id="${escapeHTML(item.id)}" type="button">Copiar</button>
@@ -411,7 +412,9 @@ function openEntryDialog(item = null) {
   $("entry-dialog-title").textContent = item ? "Editar acceso" : "Añadir acceso";
   $("entry-title").value = item?.title || "";
   $("entry-username").value = item?.username || "";
-  $("entry-category").value = item?.category || "Personal";
+  $("entry-category").value = item?.category || "";
+  $("category-options").innerHTML = [...new Set(entries.map(e => e.category).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "es")).map(c => `<option value="${escapeHTML(c)}">`).join("");
   $("entry-password").value = item?.password || "";
   $("entry-url").value = item?.url || "";
   $("entry-notes").value = item?.notes || "";
@@ -419,6 +422,13 @@ function openEntryDialog(item = null) {
   $("toggle-entry-password").textContent = "Mostrar";
   ENTRY_DIALOG.showModal();
   $("entry-title").focus();
+}
+
+function normalizeCategory(value) {
+  const typed = value.trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!typed) return "Sin categoría";
+  const existing = entries.map(e => e.category).find(c => c && c.toLowerCase() === typed.toLowerCase());
+  return existing || typed;
 }
 
 $("entry-form").addEventListener("submit", async (event) => {
@@ -429,7 +439,7 @@ $("entry-form").addEventListener("submit", async (event) => {
     id,
     title: $("entry-title").value.trim(),
     username: $("entry-username").value.trim(),
-    category: $("entry-category").value,
+    category: normalizeCategory($("entry-category").value),
     password: $("entry-password").value,
     url: $("entry-url").value.trim(),
     notes: $("entry-notes").value.trim(),
